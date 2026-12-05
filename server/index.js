@@ -8,6 +8,11 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { createPool, initDatabase } from './db/pool.js';
+import {
+  DEFAULT_APP_NAME,
+  getAppDisplayName,
+  getCachedAppDisplayName,
+} from './db/settingsRepository.js';
 import { DEFAULT_QUIZ_ID } from './db/seedTemplates.js';
 import {
   cloneQuiz,
@@ -407,8 +412,30 @@ app.use(
 );
 app.use(
   '/api/admin',
-  createAdminRouter({ pool, redis, allowedOrigins: ALLOWED_ORIGINS })
+  createAdminRouter({
+    pool,
+    redis,
+    allowedOrigins: ALLOWED_ORIGINS,
+    onAppNameUpdated: (appName) => {
+      io.emit('app_settings_updated', { appName });
+    },
+  })
 );
+
+// Publiczne ustawienia UI (np. wyświetlana nazwa aplikacji)
+app.get('/api/settings/public', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const appName = await getAppDisplayName(pool);
+    res.json({ appName, defaultAppName: DEFAULT_APP_NAME });
+  } catch (err) {
+    console.error('[PUBLIC_SETTINGS_ERROR]', err.message);
+    res.json({
+      appName: getCachedAppDisplayName(),
+      defaultAppName: DEFAULT_APP_NAME,
+    });
+  }
+});
 
 // ==========================================
 // REST API — EDYTOR QUIZÓW (PostgreSQL + izolacja per admin)
@@ -594,11 +621,23 @@ app.get('/health', async (_req, res) => {
   }
 });
 
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 const STATIC_DIR =
   process.env.STATIC_DIR || path.resolve(__dirname, '../client/dist');
 const INDEX_HTML = path.join(STATIC_DIR, 'index.html');
+const INDEX_HTML_TEMPLATE = fs.existsSync(INDEX_HTML)
+  ? fs.readFileSync(INDEX_HTML, 'utf8')
+  : null;
 
-if (fs.existsSync(INDEX_HTML)) {
+if (INDEX_HTML_TEMPLATE) {
   app.use(
     '/assets',
     express.static(path.join(STATIC_DIR, 'assets'), {
@@ -614,12 +653,23 @@ if (fs.existsSync(INDEX_HTML)) {
   );
 
   // SPA fallback (obsługuje "/", "/game-admin", "/game-screen")
-  app.get('*', (req, res, next) => {
+  app.get('*', async (req, res, next) => {
     if (req.path.startsWith('/api/') || req.path.startsWith('/socket.io/')) {
       return next();
     }
     res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(INDEX_HTML);
+    try {
+      const appName = await getAppDisplayName(pool);
+      const pageTitle =
+        req.path === '/game-screen' ? `${appName} — Ekran gry` : appName;
+      const html = INDEX_HTML_TEMPLATE.replace(
+        /<title>[\s\S]*?<\/title>/i,
+        `<title>${escapeHtml(pageTitle)}</title>`
+      );
+      res.type('html').send(html);
+    } catch (_err) {
+      res.sendFile(INDEX_HTML);
+    }
   });
 }
 
@@ -848,7 +898,7 @@ async function buildRoomSnapshot(pin) {
   const base = {
     pin,
     status: state.status,
-    quizTitle: quiz?.title || 'Cyber Quiz',
+    quizTitle: quiz?.title || getCachedAppDisplayName(),
     sessionMode,
     hasScoredQuestions,
     totalQuestions: quiz?.questions.length || 0,
@@ -2110,6 +2160,7 @@ io.on('connection', (socket) => {
 async function startServer() {
   try {
     await initDatabase(pool);
+    await getAppDisplayName(pool, { forceRefresh: true });
   } catch (err) {
     console.error('[POSTGRES_INIT_ERROR] Nie udało się zainicjalizować bazy PostgreSQL:', err.message);
     process.exit(1);

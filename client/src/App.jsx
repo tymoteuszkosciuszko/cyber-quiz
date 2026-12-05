@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Badge, Button, Toaster, toast, cn } from './components/ui';
 import {
+  DEFAULT_APP_NAME,
   QUIZ_MODES,
   createEmptyQuestion,
   createQuestionUid,
@@ -39,16 +40,65 @@ const isGameScreenRoute = pathname === '/game-screen';
 const urlParams = new URLSearchParams(window.location.search);
 const initialPin = urlParams.get('pin') || '';
 
+function getInitialAppName() {
+  const rawTitle = (document.title || '').trim();
+  if (!rawTitle) return DEFAULT_APP_NAME;
+  if (isGameScreenRoute && rawTitle.endsWith(' — Ekran gry')) {
+    return rawTitle.slice(0, -' — Ekran gry'.length).trim() || DEFAULT_APP_NAME;
+  }
+  return rawTitle;
+}
+
 export default function App() {
+  const [appName, setAppName] = useState(getInitialAppName);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const { res, data } = await apiJson('/api/settings/public', {
+          skipAuthRedirect: true,
+        });
+        if (active && res.ok && typeof data?.appName === 'string' && data.appName.trim()) {
+          setAppName(data.appName.trim());
+        }
+      } catch (_err) {
+        // zachowaj bieżącą nazwę domyślną
+      }
+    })();
+
+    const onSettingsUpdated = (payload) => {
+      if (typeof payload?.appName === 'string' && payload.appName.trim()) {
+        setAppName(payload.appName.trim());
+      }
+    };
+    socket.on('app_settings_updated', onSettingsUpdated);
+
+    return () => {
+      active = false;
+      socket.off('app_settings_updated', onSettingsUpdated);
+    };
+  }, []);
+
+  useEffect(() => {
+    document.title = isGameScreenRoute
+      ? `${appName} — Ekran gry`
+      : appName;
+  }, [appName]);
+
   return (
     <>
-      {isGameScreenRoute ? <GameScreenView pin={initialPin} /> : <MainApp />}
+      {isGameScreenRoute ? (
+        <GameScreenView pin={initialPin} appName={appName} />
+      ) : (
+        <MainApp appName={appName} onAppNameChanged={setAppName} />
+      )}
       <Toaster />
     </>
   );
 }
 
-function MainApp() {
+function MainApp({ appName, onAppNameChanged }) {
   // ─── STAN UWIERZYTELNIANIA (tylko /game-admin) ───
   const [authLoading, setAuthLoading] = useState(isAdminRoute);
   const [authUser, setAuthUser] = useState(null);
@@ -485,7 +535,7 @@ function MainApp() {
       screenWindowRef.current = popup;
       setPopupBlocked(false);
       try {
-        popup.document.title = 'Cyber Quiz — Ekran gry';
+        popup.document.title = `${appName} — Ekran gry`;
         popup.document.body.innerHTML =
           '<div style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;background:#f2f7f3;font-weight:700;font-size:20px;">Uruchamianie ekranu gry...</div>';
       } catch (_err) {
@@ -992,7 +1042,7 @@ function MainApp() {
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-heading text-xl font-extrabold tracking-tight md:text-2xl">
-                Cyber Quiz
+                {appName}
               </span>
               <Badge variant={isAdminRoute ? 'default' : 'neutral'}>
                 {isAdminRoute
@@ -1027,7 +1077,7 @@ function MainApp() {
                     setMode(mode === 'SUPERADMIN' ? 'MENU' : 'SUPERADMIN')
                   }
                 >
-                  {mode === 'SUPERADMIN' ? 'Quizy' : 'Admini i Audyt'}
+                  {mode === 'SUPERADMIN' ? 'Quizy' : 'Administracja'}
                 </Button>
               )}
               <Button
@@ -1106,7 +1156,11 @@ function MainApp() {
           )}
 
         {isFullyAuthenticatedAdmin && mode === 'SUPERADMIN' && (
-          <SuperAdminPanel onBack={() => setMode('MENU')} />
+          <SuperAdminPanel
+            appName={appName}
+            onAppNameChanged={onAppNameChanged}
+            onBack={() => setMode('MENU')}
+          />
         )}
 
         {isFullyAuthenticatedAdmin && mode === 'MENU' && (
@@ -1211,7 +1265,7 @@ function MainApp() {
 
       {/* STOPKA */}
       <footer className="border-t-2 border-border bg-secondary-background px-4 py-3 text-center text-xs font-heading font-bold text-foreground/75">
-        Cyber Quiz | <a className="text-emerald-500" href="https://github.com/tymoteuszkosciuszko/cyber-quiz">Repo GitHub</a>
+        {appName} | <a className="text-emerald-500" href="https://github.com/tymoteuszkosciuszko/cyber-quiz">Repo GitHub</a>
       </footer>
     </div>
   );

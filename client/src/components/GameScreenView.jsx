@@ -3,6 +3,7 @@ import { QRCodeCanvas } from 'qrcode.react';
 import { Alert, Badge, Button, Card, Progress, cn } from './ui';
 import {
   ANSWER_OPTIONS,
+  DEFAULT_APP_NAME,
   QUESTION_TYPES,
   QUIZ_MODES,
   TRUE_FALSE_OPTIONS,
@@ -12,7 +13,7 @@ import { PieChart } from './results/PieChart';
 import { WordCloud } from './results/WordCloud';
 import { SliderResults } from './results/SliderResults';
 
-export function GameScreenView({ pin }) {
+export function GameScreenView({ pin, appName = DEFAULT_APP_NAME }) {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState('');
   const [quizTitle, setQuizTitle] = useState('');
@@ -321,7 +322,7 @@ export function GameScreenView({ pin }) {
             </span>
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <span className="font-heading text-lg md:text-xl font-extrabold tracking-tight">
-                Cyber Quiz
+                {appName}
               </span>
               <Badge variant="default">Ekran gry</Badge>
               {connected && (
