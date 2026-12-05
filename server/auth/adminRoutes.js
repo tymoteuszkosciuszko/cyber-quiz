@@ -10,13 +10,23 @@ import {
 } from './middleware.js';
 import { validateUsername } from './passwordPolicy.js';
 import { revokeAllUserSessions } from './sessions.js';
+import {
+  getAppDisplayNameDetails,
+  normalizeAppName,
+  setAppDisplayName,
+} from '../db/settingsRepository.js';
 
 const uuidSchema = z.string().uuid();
 const statusSchema = z.object({
   isActive: z.boolean(),
 });
 
-export function createAdminRouter({ pool, redis, allowedOrigins }) {
+export function createAdminRouter({
+  pool,
+  redis,
+  allowedOrigins,
+  onAppNameUpdated,
+}) {
   const router = express.Router();
   const requireAuth = createRequireAuth(redis);
   const requireCsrf = createRequireCsrf(allowedOrigins);
@@ -320,6 +330,57 @@ export function createAdminRouter({ pool, redis, allowedOrigins }) {
       return res.json({ deleted: true, revokedSessions: revoked });
     } catch (err) {
       console.error('[ADMIN_DELETE_USER_ERROR]', err.message);
+      return res.status(500).json({ error: 'SERVER_ERROR' });
+    }
+  });
+
+  // GET /api/admin/settings
+  router.get('/settings', async (_req, res) => {
+    try {
+      const details = await getAppDisplayNameDetails(pool);
+      return res.json(details);
+    } catch (err) {
+      console.error('[ADMIN_GET_SETTINGS_ERROR]', err.message);
+      return res.status(500).json({ error: 'SERVER_ERROR' });
+    }
+  });
+
+  // PUT /api/admin/settings — zmiana wyświetlanej nazwy aplikacji (UI + karta przeglądarki)
+  router.put('/settings', requireCsrf, async (req, res) => {
+    const meta = extractReqMeta(req);
+    try {
+      const check = normalizeAppName(req.body?.appName);
+      if (!check.valid) {
+        return res.status(400).json({
+          error: check.code,
+          message: check.message,
+        });
+      }
+
+      const previous = await getAppDisplayNameDetails(pool);
+      const saved = await setAppDisplayName(pool, check.appName, req.user.id);
+
+      await logAudit(pool, {
+        actorId: req.user.id,
+        actorName: req.user.username,
+        eventType: 'APP_SETTINGS_UPDATED',
+        targetId: 'app_display_name',
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        status: 'SUCCESS',
+        metadata: {
+          previousAppName: previous.appName,
+          appName: saved.appName,
+        },
+      });
+
+      if (typeof onAppNameUpdated === 'function') {
+        onAppNameUpdated(saved.appName);
+      }
+
+      return res.json(saved);
+    } catch (err) {
+      console.error('[ADMIN_UPDATE_SETTINGS_ERROR]', err.message);
       return res.status(500).json({ error: 'SERVER_ERROR' });
     }
   });

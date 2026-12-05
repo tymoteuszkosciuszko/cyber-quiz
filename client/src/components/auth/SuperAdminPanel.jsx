@@ -14,6 +14,7 @@ import {
   toast,
 } from '../ui';
 import { apiJson } from '../../utils/api';
+import { DEFAULT_APP_NAME, MAX_APP_NAME_LENGTH } from '../../constants';
 
 function formatDateTime(iso) {
   if (!iso) return '—';
@@ -27,8 +28,12 @@ function formatDateTime(iso) {
   }
 }
 
-export function SuperAdminPanel({ onBack }) {
-  const [activeTab, setActiveTab] = useState('users'); // users | audit
+export function SuperAdminPanel({
+  appName = DEFAULT_APP_NAME,
+  onAppNameChanged,
+  onBack,
+}) {
+  const [activeTab, setActiveTab] = useState('users'); // users | settings | audit
   const [users, setUsers] = useState([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [newUsername, setNewUsername] = useState('');
@@ -42,6 +47,12 @@ export function SuperAdminPanel({ onBack }) {
   const [loadingAudit, setLoadingAudit] = useState(false);
   const [auditStatusFilter, setAuditStatusFilter] = useState('');
   const [auditActorFilter, setAuditActorFilter] = useState('');
+
+  const [appNameInput, setAppNameInput] = useState(appName);
+  const [savedAppName, setSavedAppName] = useState(appName);
+  const [settingsUpdatedAt, setSettingsUpdatedAt] = useState(null);
+  const [loadingSettings, setLoadingSettings] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
 
   const fetchUsers = useCallback(async () => {
     setLoadingUsers(true);
@@ -73,15 +84,36 @@ export function SuperAdminPanel({ onBack }) {
     }
   }, [auditStatusFilter, auditActorFilter]);
 
+  const fetchSettings = useCallback(async () => {
+    setLoadingSettings(true);
+    try {
+      const { res, data } = await apiJson('/api/admin/settings');
+      if (res.ok && typeof data?.appName === 'string') {
+        setSavedAppName(data.appName);
+        setAppNameInput(data.appName);
+        setSettingsUpdatedAt(data.updatedAt || null);
+      }
+    } finally {
+      setLoadingSettings(false);
+    }
+  }, []);
+
   useEffect(() => {
     fetchUsers();
   }, [fetchUsers]);
 
   useEffect(() => {
+    setSavedAppName(appName);
+    setAppNameInput(appName);
+  }, [appName]);
+
+  useEffect(() => {
     if (activeTab === 'audit') {
       fetchAudit();
+    } else if (activeTab === 'settings') {
+      fetchSettings();
     }
-  }, [activeTab, fetchAudit]);
+  }, [activeTab, fetchAudit, fetchSettings]);
 
   const handleCreateAdmin = async (e) => {
     e.preventDefault();
@@ -202,6 +234,52 @@ export function SuperAdminPanel({ onBack }) {
     fetchUsers();
   };
 
+  const saveDisplayName = async (nextName) => {
+    setError('');
+    setSavingSettings(true);
+    try {
+      const { res, data } = await apiJson('/api/admin/settings', {
+        method: 'PUT',
+        body: { appName: nextName },
+      });
+      if (!res.ok) {
+        const msg =
+          data.message || data.error || 'Nie udało się zapisać nazwy aplikacji.';
+        setError(msg);
+        toast.error('Błąd zapisu ustawień', msg);
+        return;
+      }
+      setSavedAppName(data.appName);
+      setAppNameInput(data.appName);
+      setSettingsUpdatedAt(data.updatedAt || null);
+      onAppNameChanged?.(data.appName);
+      toast.success(
+        'Zaktualizowano nazwę aplikacji',
+        `Nowa wyświetlana nazwa: „${data.appName}”.`
+      );
+    } catch {
+      const msg = 'Błąd komunikacji z serwerem.';
+      setError(msg);
+      toast.error('Błąd zapisu ustawień', msg);
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleSaveAppName = async (e) => {
+    e.preventDefault();
+    const cleaned = appNameInput.replace(/\s+/g, ' ').trim();
+    if (!cleaned) {
+      setError('Nazwa aplikacji nie może być pusta.');
+      return;
+    }
+    await saveDisplayName(cleaned);
+  };
+
+  const handleResetAppName = async () => {
+    await saveDisplayName(DEFAULT_APP_NAME);
+  };
+
   const handleCopyTempPassword = async () => {
     if (!tempSecret) return;
     try {
@@ -225,6 +303,14 @@ export function SuperAdminPanel({ onBack }) {
             onClick={() => setActiveTab('users')}
           >
             Konta administratorów ({users.length})
+          </Button>
+          <Button
+            type="button"
+            variant={activeTab === 'settings' ? 'default' : 'neutral'}
+            size="sm"
+            onClick={() => setActiveTab('settings')}
+          >
+            Ustawienia aplikacji
           </Button>
           <Button
             type="button"
@@ -401,6 +487,99 @@ export function SuperAdminPanel({ onBack }) {
             </CardContent>
           </Card>
         </>
+      )}
+
+      {activeTab === 'settings' && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Wyświetlana nazwa aplikacji</CardTitle>
+            <CardDescription>
+              Zmienia nazwę widoczną w interfejsie użytkownika (nagłówek, stopka,
+              ekran gry) oraz w tytule karty przeglądarki. Nazwa projektu i
+              konfiguracja techniczna pozostają bez zmian.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-5">
+            {loadingSettings ? (
+              <p className="text-sm text-foreground/75">
+                Ładowanie ustawień...
+              </p>
+            ) : (
+              <form onSubmit={handleSaveAppName} className="space-y-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="app-display-name">
+                      Nazwa wyświetlana w UI i karcie przeglądarki
+                    </Label>
+                    <span className="text-xs font-mono text-foreground/70">
+                      {appNameInput.replace(/\s+/g, ' ').trim().length}/
+                      {MAX_APP_NAME_LENGTH}
+                    </span>
+                  </div>
+                  <Input
+                    id="app-display-name"
+                    type="text"
+                    required
+                    maxLength={MAX_APP_NAME_LENGTH}
+                    value={appNameInput}
+                    onChange={(e) => setAppNameInput(e.target.value)}
+                    placeholder={DEFAULT_APP_NAME}
+                    disabled={savingSettings}
+                  />
+                </div>
+
+                <div className="rounded-base border-2 border-border bg-background p-3 text-xs space-y-1.5">
+                  <div className="font-heading font-bold text-foreground/75">
+                    Podgląd
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="neutral">Karta przeglądarki</Badge>
+                    <span className="font-mono font-bold">
+                      {appNameInput.replace(/\s+/g, ' ').trim() ||
+                        DEFAULT_APP_NAME}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="neutral">Karta ekranu gry</Badge>
+                    <span className="font-mono font-bold">
+                      {(appNameInput.replace(/\s+/g, ' ').trim() ||
+                        DEFAULT_APP_NAME) + ' — Ekran gry'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="submit"
+                    disabled={
+                      savingSettings ||
+                      !appNameInput.replace(/\s+/g, ' ').trim() ||
+                      appNameInput.replace(/\s+/g, ' ').trim() === savedAppName
+                    }
+                  >
+                    {savingSettings ? 'Zapisywanie...' : 'Zapisz nazwę'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="neutral"
+                    disabled={
+                      savingSettings || savedAppName === DEFAULT_APP_NAME
+                    }
+                    onClick={handleResetAppName}
+                  >
+                    Przywróć domyślną ({DEFAULT_APP_NAME})
+                  </Button>
+                </div>
+
+                {settingsUpdatedAt && (
+                  <p className="text-xs text-foreground/70">
+                    Ostatnia zmiana: {formatDateTime(settingsUpdatedAt)}
+                  </p>
+                )}
+              </form>
+            )}
+          </CardContent>
+        </Card>
       )}
 
       {activeTab === 'audit' && (

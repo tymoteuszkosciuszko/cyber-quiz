@@ -1,5 +1,8 @@
 import { io } from 'socket.io-client';
 
+export const DEFAULT_APP_NAME = 'Cyber Quiz';
+export const MAX_APP_NAME_LENGTH = 60;
+
 // W produkcji (build Vite) używa tego samego origin (reverse proxy / SWAG),
 // a w trybie deweloperskim (vite dev) łączy się bezpośrednio z backendem na porcie 3001.
 // Można nadpisać zmienną VITE_BACKEND_URL na etapie budowania.
